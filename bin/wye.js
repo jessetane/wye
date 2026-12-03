@@ -54,7 +54,10 @@ if (cmd === 'relay') {
 	const addr = await relay.open()
 	const hostLabel = addr.family === 'IPv6' ? `[${addr.address}]` : addr.address
 	console.log(`wye relay listening on ws://${hostLabel}:${addr.port}`)
+	let shuttingDown = false
 	async function shutdown () {
+		if (shuttingDown) process.exit(1)
+		shuttingDown = true
 		try {
 			await relay.close()
 		} finally {

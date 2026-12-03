@@ -1072,3 +1072,15 @@ test('relay bounds room count, guest count, peers per IP, room step bytes, and m
 	oversizedOk.send('x'.repeat(20000))
 	await closed
 })
+
+test('relay.close() closes immediately even with idle preconnect TCP sockets open', async t => {
+	const relay = new Relay({ port: 0, host: '127.0.0.1' })
+	const addr = await relay.open()
+	const sock = net.createConnection({ host: '127.0.0.1', port: addr.port })
+	t.after(() => sock.destroy())
+	await new Promise(resolve => sock.once('connect', resolve))
+	await Promise.race([
+		relay.close(),
+		new Promise((_, reject) => setTimeout(() => reject(new Error('relay.close() timed out')), 500))
+	])
+})
