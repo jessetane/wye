@@ -1073,6 +1073,57 @@ test('relay bounds room count, guest count, peers per IP, room step bytes, and m
 	await closed
 })
 
+test('relay serves generated favicons and link preview metadata on index and room pages', async t => {
+	const relay = new Relay({ port: 0, host: '127.0.0.1' })
+	const addr = await relay.open()
+	t.after(() => relay.close())
+	const base = `http://127.0.0.1:${addr.port}`
+	const svgRes = await fetch(`${base}/favicon.svg`)
+	assert.equal(svgRes.status, 200)
+	assert.match(svgRes.headers.get('content-type'), /^image\/svg\+xml/)
+	assert.match(await svgRes.text(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 100 100">/)
+	const icoRes = await fetch(`${base}/favicon.ico`)
+	assert.equal(icoRes.status, 200)
+	assert.equal(icoRes.headers.get('content-type'), 'image/x-icon')
+	const icoBuf = Buffer.from(await icoRes.arrayBuffer())
+	assert.equal(icoBuf.readUInt16LE(0), 0)
+	assert.equal(icoBuf.readUInt16LE(2), 1)
+	assert.equal(icoBuf.readUInt16LE(4), 2)
+	for (const [pathName, expectedSize] of [['/favicon.png', 32], ['/apple-touch-icon.png', 180], ['/icon.png', 512]]) {
+		const res = await fetch(`${base}${pathName}`)
+		assert.equal(res.status, 200)
+		assert.equal(res.headers.get('content-type'), 'image/png')
+		const buf = Buffer.from(await res.arrayBuffer())
+		assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+		assert.equal(buf.readUInt32BE(16), expectedSize)
+		assert.equal(buf.readUInt32BE(20), expectedSize)
+	}
+	const proxiedIndex = await fetch(`${base}/`, {
+		headers: {
+			'x-forwarded-proto': 'https',
+			'x-forwarded-host': 'wye.example.com'
+		}
+	})
+	assert.equal(proxiedIndex.status, 200)
+	const indexHtml = await proxiedIndex.text()
+	assert.match(indexHtml, /<meta property="og:image" content="https:\/\/wye\.example\.com\/icon\.png">/)
+	assert.match(indexHtml, /<meta name="twitter:image" content="https:\/\/wye\.example\.com\/icon\.png">/)
+	assert.match(indexHtml, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg">/)
+	assert.match(indexHtml, /<link rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png">/)
+	const roomHtml = await (await fetch(`${base}/demo-room`, {
+		headers: {
+			'x-forwarded-proto': 'https',
+			'x-forwarded-host': 'wye.example.com'
+		}
+	})).text()
+	assert.match(roomHtml, /<meta property="og:title" content="wye — live session">/)
+	assert.match(roomHtml, /<meta property="og:image" content="https:\/\/wye\.example\.com\/icon\.png">/)
+	const badHostHtml = await (await fetch(`${base}/`, {
+		headers: { 'x-forwarded-host': 'bad"host><script>' }
+	})).text()
+	assert.match(badHostHtml, /<meta property="og:image" content="\/icon\.png">/)
+})
+
 test('relay.close() closes immediately even with idle preconnect TCP sockets open', async t => {
 	const relay = new Relay({ port: 0, host: '127.0.0.1' })
 	const addr = await relay.open()
